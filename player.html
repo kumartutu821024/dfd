@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Video Player</title>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+
+    <style>
+        :root {
+            --primary: #6366f1;
+            --bg-dark: #000;
+            --font: 'Plus Jakarta Sans', sans-serif;
+        }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; outline: none; user-select: none; -webkit-touch-callout: none; -webkit-user-select: none; }
+        body { margin: 0; background-color: var(--bg-dark); font-family: var(--font); overflow: hidden; height: 100vh; width: 100vw; display: flex; align-items: center; justify-content: center; }
+
+        .player-box { position: relative; width: 100%; height: 100%; background: #000; overflow: hidden; }
+        video { width: 100%; height: 100%; object-fit: contain; z-index: 0; }
+
+        /* Overlay UI */
+        .click-surface { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; cursor: pointer; }
+
+        .thumbnail-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-size: cover; background-position: center; background-color: #000; z-index: 30; display: flex; align-items: center; justify-content: center; transition: opacity 0.4s; }
+        .big-play-btn { width: 80px; height: 80px; background: rgba(99, 102, 241, 0.8); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 30px rgba(99, 102, 241, 0.4); }
+        .big-play-btn span { font-size: 50px; color: #fff; }
+
+        .loader { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 25; display: none; align-items: center; justify-content: center; pointer-events: none; }
+        .spinner { width: 50px; height: 50px; border: 4px solid rgba(255,255,255,0.1); border-top: 4px solid var(--primary); border-radius: 50%; animation: spin 1s linear infinite; }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        /* Top Bar */
+        .top-bar { position: absolute; top: 0; left: 0; right: 0; background: linear-gradient(to bottom, rgba(0,0,0,0.8), transparent); padding: 20px; z-index: 20; display: flex; align-items: center; gap: 15px; transition: transform 0.3s, opacity 0.3s; }
+        .back-btn { color: #fff; cursor: pointer; pointer-events: auto; }
+        .video-title { color: #fff; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        /* Bottom Controls */
+        .controls-bar { position: absolute; bottom: 0; left: 0; right: 0; background: linear-gradient(to top, rgba(0,0,0,0.9), transparent); padding: 20px; z-index: 20; display: flex; flex-direction: column; gap: 10px; transition: transform 0.3s, opacity 0.3s; }
+
+        .progress-wrap { width: 100%; height: 6px; background: rgba(255,255,255,0.2); border-radius: 3px; cursor: pointer; position: relative; pointer-events: auto; }
+        .progress-bar { height: 100%; background: var(--primary); width: 0%; border-radius: 3px; position: relative; }
+        .progress-bar::after { content: ''; position: absolute; right: -6px; top: -5px; width: 16px; height: 16px; background: #fff; border-radius: 50%; box-shadow: 0 0 10px rgba(0,0,0,0.5); }
+
+        .buttons-row { display: flex; justify-content: space-between; align-items: center; pointer-events: auto; }
+        .btn-grp { display: flex; align-items: center; gap: 15px; }
+        .control-btn { background: none; border: none; color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 5px; }
+        .control-btn span { font-size: 28px; }
+
+        .time-display { color: #fff; font-size: 14px; font-weight: 500; min-width: 100px; }
+        .time-display .current { color: var(--primary); }
+
+        /* Menu Popup */
+        .menu-popup { position: absolute; bottom: 85px; right: 20px; background: rgba(20, 20, 25, 0.95); backdrop-filter: blur(10px); border-radius: 12px; border: 1px solid rgba(255,255,255,0.1); display: none; flex-direction: column; min-width: 140px; z-index: 40; }
+        .menu-item { padding: 12px 20px; color: #fff; font-size: 14px; cursor: pointer; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        .menu-item:last-child { border-bottom: none; }
+        .menu-item.active { color: var(--primary); font-weight: 700; background: rgba(99, 102, 241, 0.1); }
+
+        /* Error Screen */
+        .error-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; z-index: 100; display: none; flex-direction: column; align-items: center; justify-content: center; color: #fff; text-align: center; padding: 20px; }
+        .error-screen span { font-size: 60px; color: #ef4444; margin-bottom: 15px; }
+
+        .hidden { opacity: 0; transform: translateY(10px); pointer-events: none; }
+        .top-hidden { opacity: 0; transform: translateY(-10px); pointer-events: none; }
+    </style>
+</head>
+<body oncontextmenu="return false;">
+
+<div class="player-box" id="playerContainer">
+    <video id="videoMain" playsinline webkit-playsinline></video>
+
+    <!-- Loading Spinner -->
+    <div class="loader" id="loadingSpinner"><div class="spinner"></div></div>
+
+    <!-- Thumbnail / Start Overlay -->
+    <div class="thumbnail-layer" id="startOverlay">
+        <div class="big-play-btn"><span class="material-icons-round">play_arrow</span></div>
+    </div>
+
+    <!-- Click surface to show/hide controls -->
+    <div class="click-surface" id="clickArea"></div>
+
+    <!-- Top Bar -->
+    <div class="top-bar" id="topUI">
+        <div class="back-btn" onclick="window.history.back()"><span class="material-icons-round">arrow_back</span></div>
+        <div class="video-title" id="vTitle">SINGODIYA VIDEO PLAYER</div>
+    </div>
+
+    <!-- Speed/Quality Menu -->
+    <div class="menu-popup" id="speedMenu">
+        <div class="menu-item" onclick="setPlaySpeed(2)">2.0x</div>
+        <div class="menu-item" onclick="setPlaySpeed(1.5)">1.5x</div>
+        <div class="menu-item active" onclick="setPlaySpeed(1)">Normal</div>
+        <div class="menu-item" onclick="setPlaySpeed(0.5)">0.5x</div>
+    </div>
+    <div class="menu-popup" id="qualityMenu"><div id="qOptions"></div></div>
+
+    <!-- Bottom Controls -->
+    <div class="controls-bar" id="bottomUI">
+        <div class="progress-wrap" id="progContainer">
+            <div class="progress-bar" id="progLine"></div>
+        </div>
+        <div class="buttons-row">
+            <div class="btn-grp">
+                <button class="control-btn" id="playPauseBtn"><span class="material-icons-round">play_arrow</span></button>
+                <div class="time-display"><span class="current" id="timeCurr">0:00</span> / <span id="timeTotal">0:00</span></div>
+            </div>
+            <div class="btn-grp">
+                <button class="control-btn" id="speedBtn"><span class="material-icons-round">speed</span></button>
+                <button class="control-btn" id="qualityBtn" style="display:none;"><span class="material-icons-round">settings</span></button>
+                <button class="control-btn" id="fullscreenBtn"><span class="material-icons-round">fullscreen</span></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Error Screen -->
+    <div class="error-screen" id="errorOverlay">
+        <span class="material-icons-round">report_problem</span>
+        <h3 id="errorMsg">Video Loading Failed</h3>
+        <p>Please check your connection or link.</p>
+        <button onclick="location.reload()" style="margin-top:20px; padding:10px 20px; background:var(--primary); color:#fff; border:none; border-radius:5px; cursor:pointer;">Retry</button>
+    </div>
+</div>
+
+<script>
+    // Robust URL parameter extraction
+    function getUrlParam(name) {
+        const url = window.location.href;
+        const param = name + "=";
+        const start = url.indexOf(param);
+        if (start === -1) return null;
+        let end = url.indexOf("&", start);
+        if (end === -1) end = url.length;
+        return decodeURIComponent(url.substring(start + param.length, end));
+    }
+
+    const videoUrl = getUrlParam('url');
+    const videoTitle = getUrlParam('title') || 'SINGODIYA VIDEO';
+    const thumbUrl = getUrlParam('thumbnail');
+
+    const video = document.getElementById('videoMain');
+    const startOverlay = document.getElementById('startOverlay');
+    const loadingSpinner = document.getElementById('loadingSpinner');
+    const topUI = document.getElementById('topUI');
+    const bottomUI = document.getElementById('bottomUI');
+    const playPauseBtn = document.getElementById('playPauseBtn');
+    const progLine = document.getElementById('progLine');
+    const timeCurr = document.getElementById('timeCurr');
+    const timeTotal = document.getElementById('timeTotal');
+
+    document.getElementById('vTitle').innerText = videoTitle;
+    if (thumbUrl) startOverlay.style.backgroundImage = `url('${thumbUrl}')`;
+
+    let hls = null;
+    let uiTimer = null;
+
+    function initPlayer() {
+        if (!videoUrl) {
+            showError("No video URL provided");
+            return;
+        }
+
+        loadingSpinner.style.display = 'flex';
+
+        const isHls = videoUrl.toLowerCase().includes('.m3u8') || videoUrl.toLowerCase().includes('transcoded-videos');
+
+        if (isHls && Hls.isSupported()) {
+            hls = new Hls({
+                capLevelToPlayerSize: true,
+                autoStartLoad: true,
+                backBufferLength: 90
+            });
+            hls.loadSource(videoUrl);
+            hls.attachMedia(video);
+
+            hls.on(Hls.Events.MANIFEST_PARSED, (event, data) => {
+                loadingSpinner.style.display = 'none';
+                if (data.levels.length > 1) {
+                    document.getElementById('qualityBtn').style.display = 'block';
+                    setupQualityMenu(data.levels);
+                }
+            });
+
+            hls.on(Hls.Events.ERROR, (event, data) => {
+                if (data.fatal) {
+                    switch (data.type) {
+                        case Hls.ErrorTypes.NETWORK_ERROR:
+                            console.log("Network error, trying to recover...");
+                            hls.startLoad();
+                            break;
+                        case Hls.ErrorTypes.MEDIA_ERROR:
+                            console.log("Media error, trying to recover...");
+                            hls.recoverMediaError();
+                            break;
+                        default:
+                            showError("HLS Fatal Error: " + data.details);
+                            hls.destroy();
+                            break;
+                    }
+                }
+            });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = videoUrl;
+            video.addEventListener('loadedmetadata', () => {
+                loadingSpinner.style.display = 'none';
+            });
+            video.onerror = () => showError("Native Player Error");
+        } else {
+            video.src = videoUrl;
+            video.addEventListener('canplay', () => {
+                loadingSpinner.style.display = 'none';
+            });
+            video.onerror = () => showError("Video Format Not Supported");
+        }
+    }
+
+    function showError(msg) {
+        loadingSpinner.style.display = 'none';
+        document.getElementById('errorOverlay').style.display = 'flex';
+        document.getElementById('errorMsg').innerText = msg;
+    }
+
+    function togglePlay() {
+        if (video.paused) {
+            video.play();
+            playPauseBtn.innerHTML = '<span class="material-icons-round">pause</span>';
+            startOverlay.style.opacity = '0';
+            setTimeout(() => startOverlay.style.display = 'none', 400);
+        } else {
+            video.pause();
+            playPauseBtn.innerHTML = '<span class="material-icons-round">play_arrow</span>';
+        }
+        showUI();
+    }
+
+    startOverlay.onclick = togglePlay;
+    playPauseBtn.onclick = togglePlay;
+
+    video.addEventListener('timeupdate', () => {
+        const pct = (video.currentTime / video.duration) * 100;
+        progLine.style.width = pct + '%';
+        timeCurr.innerText = formatTime(video.currentTime);
+        timeTotal.innerText = formatTime(video.duration);
+    });
+
+    function formatTime(sec) {
+        if (isNaN(sec)) return "0:00";
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = Math.floor(sec % 60);
+        if (h > 0) return `${h}:${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
+        return `${m}:${s < 10 ? '0' : ''}${s}`;
+    }
+
+    const progContainer = document.getElementById('progContainer');
+    progContainer.onclick = (e) => {
+        const rect = progContainer.getBoundingClientRect();
+        const pct = (e.clientX - rect.left) / rect.width;
+        video.currentTime = pct * video.duration;
+    };
+
+    function showUI() {
+        topUI.classList.remove('top-hidden');
+        bottomUI.classList.remove('hidden');
+        clearTimeout(uiTimer);
+        if (!video.paused) {
+            uiTimer = setTimeout(hideUI, 3000);
+        }
+    }
+    function hideUI() {
+        topUI.classList.add('top-hidden');
+        bottomUI.classList.add('hidden');
+        document.getElementById('speedMenu').style.display = 'none';
+        document.getElementById('qualityMenu').style.display = 'none';
+    }
+    document.getElementById('clickArea').onclick = () => {
+        if (bottomUI.classList.contains('hidden')) showUI();
+        else hideUI();
+    };
+
+    document.getElementById('fullscreenBtn').onclick = () => {
+        if (!document.fullscreenElement) {
+            document.getElementById('playerContainer').requestFullscreen();
+        } else {
+            document.exitFullscreen();
+        }
+    };
+
+    document.getElementById('speedBtn').onclick = () => {
+        const m = document.getElementById('speedMenu');
+        m.style.display = m.style.display === 'flex' ? 'none' : 'flex';
+        document.getElementById('qualityMenu').style.display = 'none';
+    };
+    document.getElementById('qualityBtn').onclick = () => {
+        const m = document.getElementById('qualityMenu');
+        m.style.display = m.style.display === 'flex' ? 'none' : 'flex';
+        document.getElementById('speedMenu').style.display = 'none';
+    };
+
+    window.setPlaySpeed = (s) => {
+        video.playbackRate = s;
+        document.getElementById('speedMenu').style.display = 'none';
+        const items = document.querySelectorAll('#speedMenu .menu-item');
+        items.forEach(item => {
+            item.classList.remove('active');
+            if (parseFloat(item.innerText) === s || (s === 1 && item.innerText === "Normal")) {
+                item.classList.add('active');
+            }
+        });
+    };
+
+    function setupQualityMenu(levels) {
+        const container = document.getElementById('qOptions');
+        container.innerHTML = '';
+        const auto = document.createElement('div');
+        auto.className = 'menu-item active';
+        auto.innerText = 'Auto';
+        auto.onclick = () => {
+            hls.currentLevel = -1;
+            hideUI();
+            updateQualityActive(auto);
+        };
+        container.appendChild(auto);
+        levels.forEach((lvl, idx) => {
+            const item = document.createElement('div');
+            item.className = 'menu-item';
+            item.innerText = lvl.height + 'p';
+            item.onclick = () => {
+                hls.currentLevel = idx;
+                hideUI();
+                updateQualityActive(item);
+            };
+            container.appendChild(item);
+        });
+    }
+
+    function updateQualityActive(selected) {
+        document.querySelectorAll('#qOptions .menu-item').forEach(i => i.classList.remove('active'));
+        selected.classList.add('active');
+    }
+
+    let wakeLock = null;
+    async function requestWakeLock() {
+        try {
+            if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+        } catch (err) {}
+    }
+    video.onplay = requestWakeLock;
+
+    initPlayer();
+</script>
+</body>
+</html>
